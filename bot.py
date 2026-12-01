@@ -34,7 +34,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     ]])
     await update.message.reply_text(
                f"Bienvenue {update.effective_user.first_name} ✨\n\n"
-        "Nous sommes ravis de vous accueillir chez STService 🕯️ Découvrez notre collection de fondants parfumés d'exception. Votre commande sera confirmée personnellement par notre équipe.",
+        "Nous sommes ravis de vous accueillir chez STService 🫧 Découvrez notre gamme de produit d'exception. Votre commande sera confirmée personnellement par notre équipe.",
         reply_markup=inline,
     )
     # Bouton du clavier : ouvert d'ici, le panier peut envoyer la commande directement au bot
