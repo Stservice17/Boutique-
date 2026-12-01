@@ -2,6 +2,7 @@
   "shopName": "",
   "theme": "rose",
   "logo": "logo.PNG",
+  "logoFade": true,
   "description": "",
   "banner": "banniere.PNG",
   "contactUsername": "STService17",
