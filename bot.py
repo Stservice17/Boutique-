@@ -30,16 +30,16 @@ ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     # Bouton dans le message (le plus visible)
     inline = InlineKeyboardMarkup([[
-        InlineKeyboardButton("🛍️ Voir le catalogue", web_app=WebAppInfo(url=WEBAPP_URL))
+        InlineKeyboardButton("Catalogue STshop 🫧", web_app=WebAppInfo(url=WEBAPP_URL))
     ]])
     await update.message.reply_text(
-        f"Salut {update.effective_user.first_name} 👋\n\n"
-        "Bienvenue sur la boutique ! Clique sur le bouton pour voir le catalogue.",
+               f"Bienvenue {update.effective_user.first_name} ✨\n\n"
+        "Nous sommes ravis de vous accueillir chez STService 🕯️ Découvrez notre collection de fondants parfumés d'exception. Votre commande sera confirmée personnellement par notre équipe.",
         reply_markup=inline,
     )
     # Bouton du clavier : ouvert d'ici, le panier peut envoyer la commande directement au bot
     keyboard = ReplyKeyboardMarkup(
-        [[KeyboardButton("🛍️ Boutique", web_app=WebAppInfo(url=WEBAPP_URL))]],
+        [[KeyboardButton("STshop 🫧", web_app=WebAppInfo(url=WEBAPP_URL))]],
         resize_keyboard=True,
     )
     await update.message.reply_text("Tu peux aussi l'ouvrir avec le bouton en bas 👇", reply_markup=keyboard)
