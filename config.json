@@ -1,0 +1,16 @@
+{
+  "shopName": "MA BOUTIQUE",
+  "description": "Description ici",
+  "banner": "",
+  "contactUsername": "ton_pseudo_telegram",
+  "currency": "€",
+  "reviews": [
+    { "name": "Lucas", "stars": 5, "text": "Rapide et sérieux, je recommande !" },
+    { "name": "Inès", "stars": 4, "text": "Très bon produit, livraison un peu longue." }
+  ],
+  "infos": [
+    "📦 Livraison sous 48h",
+    "🤝 Remise en main propre possible",
+    "💬 Une question ? Onglet Contact"
+  ]
+}

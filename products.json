@@ -1,0 +1,58 @@
+[
+  {
+    "id": "p1",
+    "name": "Produit 1",
+    "subtitle": "Test",
+    "emoji": "🍍",
+    "category": "Catégorie A",
+    "price": 10,
+    "image": "",
+    "badge": "🇫🇷 TEST",
+    "likes": 12,
+    "new": false,
+    "description": "Description complète du produit 1.",
+    "options": ["5g", "10g", "20g"]
+  },
+  {
+    "id": "p2",
+    "name": "Produit 2",
+    "subtitle": "Test",
+    "emoji": "🍌",
+    "category": "Catégorie A",
+    "price": 15,
+    "image": "",
+    "badge": "🇺🇸",
+    "likes": 4,
+    "new": true,
+    "description": "Description complète du produit 2.",
+    "options": []
+  },
+  {
+    "id": "p3",
+    "name": "Produit 3",
+    "subtitle": "Test",
+    "emoji": "🍋",
+    "category": "Catégorie B",
+    "price": 20,
+    "image": "",
+    "badge": "",
+    "likes": 8,
+    "new": true,
+    "description": "Description complète du produit 3.",
+    "options": ["Petit", "Grand"]
+  },
+  {
+    "id": "p4",
+    "name": "Produit 4",
+    "subtitle": "Test",
+    "emoji": "🍇",
+    "category": "Catégorie B",
+    "price": 25,
+    "image": "",
+    "badge": "NOUVEAU",
+    "likes": 1,
+    "new": false,
+    "description": "Description complète du produit 4.",
+    "options": []
+  }
+]
