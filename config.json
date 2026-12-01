@@ -5,8 +5,8 @@
   "contactUsername": "STService17",
   "currency": "€",
   "meetingPoints": [
-    "Point 1 (à modifier)",
-    "Point 2 (à modifier)"
+    "Point 1 (Api)",
+    "Point 2 (Cooperative)"
   ],
   "allowAddress": true,
   "reviews": [
