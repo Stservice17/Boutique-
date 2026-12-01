@@ -2,7 +2,7 @@
   "shopName": "STService17",
   "description": "Bienvenue chez STService",
   "banner": "",
-  "contactUsernamer": "STService17",
+  "contactUsername": "STService17",
   "currency": "€",
   "reviews": [
     { "name": "Lucas", "stars": 5, "text": "Rapide et sérieux, je recommande !" },
