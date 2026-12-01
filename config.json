@@ -4,13 +4,18 @@
   "banner": "",
   "contactUsername": "STService17",
   "currency": "€",
+  "meetingPoints": [
+    "Point 1 (à modifier)",
+    "Point 2 (à modifier)"
+  ],
+  "allowAddress": true,
   "reviews": [
     { "name": "Lucas", "stars": 5, "text": "Rapide et sérieux, je recommande !" },
     { "name": "Inès", "stars": 4, "text": "Très bon produit, livraison un peu longue." }
   ],
   "infos": [
-    "📦 Livraison sous 48h",
-    "🤝 Remise en main propre possible",
+    "📦 Livraison sous 1h",
+    "🏠 Rendez-vous au meet-up",
     "💬 Une question ? Onglet Contact"
   ]
 }
