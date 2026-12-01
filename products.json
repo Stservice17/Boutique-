@@ -21,21 +21,22 @@
   },
   {
     "id": "p2",
-    "name": "Fleur de coton",
+    "name": "Lemonade",
     "subtitle": "Carré de cire parfumé",
-    "emoji": "🕯️",
-    "category": "Fondants",
+    "emoji": "🧊",
+    "category": "Fresh Frozen",
     "price": 5,
     "image": "",
     "video": "",
     "badge": "",
     "likes": 4,
     "new": true,
-    "description": "Odeur de linge propre, fraîche et légère.",
+    "description": "Farm / aspect : sec/petant.",
     "options": [
-      { "label": "50g", "price": 5 },
-      { "label": "100g", "price": 9 },
-      { "label": "200g", "price": 16 }
+      { "label": "10g", "price": 90 },
+      { "label": "20g", "price": 160 },
+      { "label": "50g", "price": 320 },
+      { "label": "100g", "price": 600 }
     ]
   }
 ]
