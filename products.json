@@ -1,21 +1,22 @@
 [
   {
     "id": "p1",
-    "name": "Vanille Coco",
-    "subtitle": "Carré de cire parfumé",
-    "emoji": "🕯️",
-    "category": "Fondants",
+    "name": "Dos-Si-Dos",
+    "subtitle": "Filtre 120u",
+    "emoji": "🍫",
+    "category": "Hash",
     "price": 5,
     "image": "",
-    "video": "vanille.mp4",
+    "video": "Dos-si-dos.mp4",
     "badge": "⭐ Best-seller",
     "likes": 12,
     "new": false,
     "description": "Fondant parfumé à la vanille et noix de coco. Senteur douce et gourmande.",
     "options": [
-      { "label": "50g", "price": 5 },
-      { "label": "100g", "price": 9 },
-      { "label": "200g", "price": 16 }
+      { "label": "10g", "price": 70 },
+      { "label": "20g", "price": 110 },
+      { "label": "50g", "price": 200 },
+      { "label": "100g", "price": 400 }
     ]
   },
   {
