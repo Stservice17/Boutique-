@@ -2,7 +2,7 @@
   "shopName": "MA BOUTIQUE",
   "description": "Description ici",
   "banner": "",
-  "contactUsername": "ton_pseudo_telegram",
+  "contactUsernamer": "STService17",
   "currency": "€",
   "reviews": [
     { "name": "Lucas", "stars": 5, "text": "Rapide et sérieux, je recommande !" },
