@@ -1,24 +1,16 @@
-"""
-Bot Telegram du mini shop (catalogue, sans paiement).
-
-- /start  → message d'accueil + bouton qui ouvre la Mini App
-- Quand un client envoie sa demande depuis le panier, le bot la reçoit
-  et te la transfère (ADMIN_ID).
-
-Variables d'environnement :
-  BOT_TOKEN   = le token donné par @BotFather
-  WEBAPP_URL  = l'adresse de ta Mini App (ex: https://tonpseudo.github.io/minishop/)
-  ADMIN_ID    = ton ID Telegram (demande-le à @userinfobot)
-"""
 import json
 import logging
 import os
+import random
+import string
 
 from telegram import (
     InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
     ReplyKeyboardMarkup, Update, WebAppInfo,
 )
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import (
+    Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -26,43 +18,54 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 WEBAPP_URL = os.environ["WEBAPP_URL"]
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
 
+# Clients ayant déjà utilisé un code promo (mémoire vidée quand le bot redémarre)
+PROMO_DEJA_VUS = set()
+
+# Statuts de suivi : code -> (texte du bouton, message envoyé au client)
+STATUTS = {
+    "ok": ("✅ Prête", "✅ Bonne nouvelle ! Ta commande {num} est prête."),
+    "go": ("🚚 En route", "🚚 Ta commande {num} est en route !"),
+    "fin": ("📦 Livrée", "📦 Ta commande {num} a été livrée. Merci pour ta confiance 🕯️"),
+    "non": ("❌ Annulée", "❌ Ta commande {num} a été annulée. Écris-nous si tu as une question."),
+}
+
+
+def boutons_suivi(client_id: int, num: str) -> InlineKeyboardMarkup:
+    b = [InlineKeyboardButton(txt, callback_data=f"st|{code}|{client_id}|{num}")
+         for code, (txt, _) in STATUTS.items()]
+    return InlineKeyboardMarkup([b[:2], b[2:]])
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    # Bouton dans le message (le plus visible)
     inline = InlineKeyboardMarkup([[
-        InlineKeyboardButton("Catalogue STshop 🫧", web_app=WebAppInfo(url=WEBAPP_URL))
+        InlineKeyboardButton("🛍️ Voir le catalogue", web_app=WebAppInfo(url=WEBAPP_URL))
     ]])
     await update.message.reply_text(
-               f"Bienvenue {update.effective_user.first_name} ✨\n\n"
-        "Nous sommes ravis de vous accueillir chez STService 🫧 Découvrez notre gamme de produit d'exception. Votre commande sera confirmée personnellement par notre équipe.",
+        f"Salut {update.effective_user.first_name} 👋\n\n"
+        "Bienvenue sur la boutique ! Clique sur le bouton pour voir le catalogue.",
         reply_markup=inline,
     )
-    # Bouton du clavier : ouvert d'ici, le panier peut envoyer la commande directement au bot
     keyboard = ReplyKeyboardMarkup(
-        [[KeyboardButton("STshop 🫧", web_app=WebAppInfo(url=WEBAPP_URL))]],
+        [[KeyboardButton("🛍️ Boutique", web_app=WebAppInfo(url=WEBAPP_URL))]],
         resize_keyboard=True,
     )
     await update.message.reply_text("Tu peux aussi l'ouvrir avec le bouton en bas 👇", reply_markup=keyboard)
 
 
 async def order_received(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Commande envoyée depuis le panier de la Mini App."""
     user = update.effective_user
     try:
         data = json.loads(update.effective_message.web_app_data.data)
     except (ValueError, AttributeError):
         return
 
-    # On relit les produits pour avoir les noms/prix (le fichier est à côté de la Mini App)
     products = {}
     try:
         here = os.path.dirname(os.path.abspath(__file__))
-        for path in (os.path.join(here, "products.json"),
-                     os.path.join(here, "..", "webapp", "products.json")):
-            if os.path.exists(path):
-                with open(path, encoding="utf-8") as f:
-                    products = {p["id"]: p for p in json.load(f)}
-                break
+        path = os.path.join(here, "products.json")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                products = {p["id"]: p for p in json.load(f)}
     except (OSError, ValueError):
         pass
 
@@ -74,26 +77,70 @@ async def order_received(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         lines.append(f"• {item.get('qty', 1)} x {name}{opt}")
     recap = "\n".join(lines) or "(vide)"
     total = data.get("total", "?")
+    if data.get("deliveryFee"):
+        recap += f"\n🚚 Livraison : {data['deliveryFee']} €"
+    promo = data.get("promo") or {}
+    promo_alerte = ""
+    if promo.get("code"):
+        recap += f"\n🎁 Code promo {promo['code']} : -{promo.get('amount', '?')} €"
+        if user.id in PROMO_DEJA_VUS:
+            promo_alerte = "\n⚠️ Ce client a déjà utilisé un code promo."
+        PROMO_DEJA_VUS.add(user.id)
     pickup = data.get("pickup") or {}
     if pickup.get("type") == "point":
         recap += f"\n\n📍 Point de rendez-vous : {pickup.get('value', '?')}"
     elif pickup.get("type") == "address":
         recap += f"\n\n🏠 Adresse : {pickup.get('value', '?')}"
 
+    # Numéro de commande court, ex. #K7Q2M
+    num = "#" + "".join(random.choices(string.ascii_uppercase + string.digits, k=5))
+
     await update.effective_message.reply_text(
-        f"✅ Demande bien reçue !\n\n{recap}\nTotal : {total} €\n\nOn te recontacte très vite."
+        f"✅ Demande {num} bien reçue !\n\n{recap}\nTotal : {total} €\n\n"
+        "On te recontacte très vite. Tu recevras ici le suivi de ta commande."
     )
 
     if ADMIN_ID:
         who = f"@{user.username}" if user.username else user.full_name
         await context.bot.send_message(
             ADMIN_ID,
-            f"🆕 Nouvelle demande de {who} (id {user.id})\n\n{recap}\nTotal : {total} €",
+            f"🆕 Commande {num} de {who}\n\n{recap}\nTotal : {total} €{promo_alerte}\n\n"
+            "👇 Appuie sur un bouton pour prévenir le client",
+            reply_markup=boutons_suivi(user.id, num),
         )
 
 
+async def suivi(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Le vendeur appuie sur Prête / En route / Livrée / Annulée."""
+    q = update.callback_query
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("Réservé au vendeur.", show_alert=True)
+        return
+    try:
+        _, code, client_id, num = q.data.split("|")
+        txt, message = STATUTS[code]
+    except (ValueError, KeyError):
+        await q.answer("Bouton invalide.")
+        return
+
+    try:
+        await context.bot.send_message(int(client_id), message.format(num=num))
+    except Exception:
+        await q.answer("Impossible de prévenir le client (il a peut-être bloqué le bot).", show_alert=True)
+        return
+
+    base = (q.message.text or "").split("\n\n📌 Statut")[0]
+    try:
+        await q.edit_message_text(
+            f"{base}\n\n📌 Statut : {txt} (client prévenu)",
+            reply_markup=boutons_suivi(int(client_id), num),
+        )
+    except Exception:
+        pass  # même statut appuyé deux fois : rien à modifier
+    await q.answer(f"Client prévenu : {txt}")
+
+
 async def my_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """/id → renvoie ton ID Telegram (à mettre dans ADMIN_ID)."""
     await update.message.reply_text(f"Ton ID Telegram : {update.effective_user.id}")
 
 
@@ -102,11 +149,10 @@ def main() -> None:
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("id", my_id))
     app.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, order_received))
-    public_url = os.environ.get("RENDER_EXTERNAL_URL")  # fourni automatiquement par Render
+    app.add_handler(CallbackQueryHandler(suivi, pattern=r"^st\|"))
+    public_url = os.environ.get("RENDER_EXTERNAL_URL")
     if public_url:
-        # En ligne (Render) : Telegram appelle le bot → ça le réveille s'il dort
         port = int(os.environ.get("PORT", "10000"))
-        logging.info("Bot démarré en mode webhook sur %s", public_url)
         app.run_webhook(
             listen="0.0.0.0",
             port=port,
@@ -114,8 +160,6 @@ def main() -> None:
             webhook_url=f"{public_url}/telegram",
         )
     else:
-        # Sur un ordinateur : le bot va chercher les messages lui-même
-        logging.info("Bot démarré en mode polling")
         app.run_polling()
 
 
