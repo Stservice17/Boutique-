@@ -2,7 +2,7 @@
   "shopName": "",
   "theme": "rose",
   "promo": {
-  "code": "BIENVENUE" 
+  "code": "BIENVENUE",
   "amount": 10,
   "minOrder": 60,
   "label": "🎁 -10 € sur ta 1re commande dès 60 € avec le code BIENVENUE"
