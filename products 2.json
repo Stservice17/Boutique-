@@ -1,0 +1,40 @@
+[
+  {
+    "id": "p1",
+    "name": "Vanille Coco",
+    "subtitle": "Carré de cire parfumé",
+    "emoji": "🕯️",
+    "category": "Fondants",
+    "price": 5,
+    "image": "",
+    "video": "vanille.mp4",
+    "badge": "⭐ Best-seller",
+    "likes": 12,
+    "new": false,
+    "description": "Fondant parfumé à la vanille et noix de coco. Senteur douce et gourmande.",
+    "options": [
+      { "label": "50g", "price": 5 },
+      { "label": "100g", "price": 9 },
+      { "label": "200g", "price": 16 }
+    ]
+  },
+  {
+    "id": "p2",
+    "name": "Fleur de coton",
+    "subtitle": "Carré de cire parfumé",
+    "emoji": "🕯️",
+    "category": "Fondants",
+    "price": 5,
+    "image": "",
+    "video": "",
+    "badge": "",
+    "likes": 4,
+    "new": true,
+    "description": "Odeur de linge propre, fraîche et légère.",
+    "options": [
+      { "label": "50g", "price": 5 },
+      { "label": "100g", "price": 9 },
+      { "label": "200g", "price": 16 }
+    ]
+  }
+]
