@@ -344,9 +344,18 @@ function changeQty(i,d){ cart[i].qty+=d; if(cart[i].qty<=0) cart.splice(i,1); ha
 function lineUnit(l){ const p = PRODUCTS.find(x=>x.id===l.id); return p ? priceOf(p, l.option) : 0; }
 function subTotal(){ return cart.reduce((s,l)=>s + lineUnit(l)*l.qty, 0); }
 /* Frais de livraison (config.json) : deliveryFee, freeDeliveryFrom, minOrder */
+/* Points de RDV : "Gare" (gratuit) ou { "label": "Gare", "fee": 3 } (frais selon le point) */
+function ptLabel(pt){ return (pt && typeof pt === 'object') ? pt.label : pt; }
+function ptFee(pt){ return (pt && typeof pt === 'object') ? (Number(pt.fee) || 0) : 0; }
+function feeTag(fee){ return fee ? `+${money(fee)}` : 'Gratuit'; }
+/* Frais du choix actuel, avant la livraison offerte */
+function rawFee(){
+  if (!pickup) return 0;
+  return pickup.type === 'address' ? (Number(CONFIG.deliveryFee) || 0) : (Number(pickup.fee) || 0);
+}
 function deliveryFee(){
-  const fee = Number(CONFIG.deliveryFee) || 0;
-  if (!fee || !pickup || pickup.type !== 'address') return 0;
+  const fee = rawFee();
+  if (!fee) return 0;
   const free = Number(CONFIG.freeDeliveryFrom) || 0;
   if (free && subTotal() >= free) return 0;
   return fee;
@@ -421,20 +430,20 @@ function renderCart(){
     <p class="muted" style="font-size:12px;text-align:center;margin-top:8px">Pas de paiement ici : le vendeur te recontacte.</p>`;
 }
 function summaryHtml(){
-  const fee = Number(CONFIG.deliveryFee) || 0, free = Number(CONFIG.freeDeliveryFrom) || 0, min = Number(CONFIG.minOrder) || 0;
+  const fee = rawFee(), free = Number(CONFIG.freeDeliveryFrom) || 0, min = Number(CONFIG.minOrder) || 0;
   const sub = subTotal(), df = deliveryFee();
   let h = `<div class="box">`;
-  const showDetail = (fee && pickup && pickup.type === 'address') || promoApplied;
+  const showDetail = fee || promoApplied;
   if (showDetail) {
     h += `<div class="row"><span class="muted">Sous-total</span><span>${money(round2(sub))}</span></div>
-          ${fee && pickup && pickup.type === 'address' ? `<div class="row" style="margin-top:6px"><span class="muted">🚚 Livraison</span><span>${df ? money(df) : '<b style="color:var(--light)">Offerte</b>'}</span></div>` : ''}
+          ${fee ? `<div class="row" style="margin-top:6px"><span class="muted">🚚 ${pickup.type === 'address' ? 'Livraison' : 'Frais de déplacement'}</span><span>${df ? money(df) : '<b style="color:var(--light)">Offerts</b>'}</span></div>` : ''}
           ${promoHtml()}
           <div style="height:1px;background:var(--line);margin:10px 0"></div>`;
   }
   h += `<div class="row"><b>Total</b><b class="price">${money(round2(cartTotal()))}</b></div>`;
   if (!showDetail) h += promoHtml();
-  if (fee && free && sub < free && (!pickup || pickup.type === 'address'))
-    h += `<div class="muted" style="font-size:12px;margin-top:6px">🎁 Livraison offerte dès ${money(free)} (encore ${money(round2(free - sub))})</div>`;
+  if (fee && free && sub < free)
+    h += `<div class="muted" style="font-size:12px;margin-top:6px">🎁 Frais offerts dès ${money(free)} (encore ${money(round2(free - sub))})</div>`;
   if (min && sub < min)
     h += `<div class="warn">Minimum de commande : ${money(min)} (il manque ${money(round2(min - sub))})</div>`;
   return h + `</div>`;
@@ -446,17 +455,22 @@ function pickupHtml(){
   if (!points.length && !allowAddr) return '';
   const isOn = (t,v) => pickup && pickup.type===t && (t==='address' || pickup.value===v);
   let html = `<div class="box"><b>📍 Récupération</b><div class="pickup">`;
+  const anyFee = points.some(p => ptFee(p) > 0) || (allowAddr && Number(CONFIG.deliveryFee) > 0);
+  const tag = f => anyFee ? `<span class="muted" style="margin-left:auto;font-size:13px;white-space:nowrap">${feeTag(f)}</span>` : '';
   points.forEach((pt,i)=>{
-    html += `<div class="pick ${isOn('point',pt)?'on':''}" onclick="choosePoint(${i})"><span class="dot"></span><span>${esc(pt)}</span></div>`;
+    html += `<div class="pick ${isOn('point',ptLabel(pt))?'on':''}" onclick="choosePoint(${i})"><span class="dot"></span><span>${esc(ptLabel(pt))}</span>${tag(ptFee(pt))}</div>`;
   });
   if (allowAddr) {
-    html += `<div class="pick ${isOn('address')?'on':''}" onclick="chooseAddress()"><span class="dot"></span><span>🏠 À une adresse</span></div>`;
+    html += `<div class="pick ${isOn('address')?'on':''}" onclick="chooseAddress()"><span class="dot"></span><span>🏠 À une adresse</span>${tag(Number(CONFIG.deliveryFee) || 0)}</div>`;
     if (isOn('address')) html += `<textarea id="addr" placeholder="Ton adresse complète (rue, ville, code postal…)" oninput="addressText=this.value;$('pickWarn').textContent=''">${esc(addressText)}</textarea>`;
+    // Message d'information (modifiable dans config.json : "addressNote", ou "" pour l'enlever)
+    const note = CONFIG.addressNote ?? "🚚 Des frais de livraison peuvent s'appliquer selon l'adresse. Le vendeur te les confirmera.";
+    if (isOn('address') && note) html += `<div class="muted" style="font-size:13px;line-height:1.4">${esc(note)}</div>`;
   }
   html += `</div><div class="warn" id="pickWarn"></div></div>`;
   return html;
 }
-function choosePoint(i){ pickup = {type:'point', value: CONFIG.meetingPoints[i]}; haptic(); renderCart(); }
+function choosePoint(i){ const pt = CONFIG.meetingPoints[i]; pickup = {type:'point', value: ptLabel(pt), fee: ptFee(pt)}; haptic(); renderCart(); }
 function chooseAddress(){ pickup = {type:'address'}; haptic(); renderCart(); setTimeout(()=>{ const a=$('addr'); if(a) a.focus(); },50); }
 function pickupLabel(){
   if (!pickup) return '';
