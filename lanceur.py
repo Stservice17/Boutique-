@@ -13,16 +13,21 @@ Commandes réservées au vendeur :
   /clients          liste des clients autorisés
   /ajouter 123456   autoriser un ID Telegram
   /retirer 123456   retirer l'accès
+
+Vidéos / photos privées : envoie une vidéo ou une photo au bot (toi seul).
+Il répond avec un code  "video": "tg:..."  à mettre dans produits.json.
 """
 import asyncio
 import hashlib
 import hmac
 import json
 import logging
+import mimetypes
 import os
 import re
 import shutil
 import time
+from collections import OrderedDict
 from urllib.parse import parse_qsl, urlsplit
 
 import tornado.web
@@ -33,7 +38,7 @@ from telegram import (
 from telegram.error import BadRequest
 from telegram.ext import (
     Application, ApplicationHandlerStop, CallbackQueryHandler,
-    CommandHandler, ContextTypes, TypeHandler,
+    CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters,
 )
 
 import bot as boutique
@@ -285,11 +290,51 @@ async def cmd_modifier(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await update.message.reply_text(f"✅ {uid} {nom} est autorisé. Il doit faire /start dans le bot.")
 
 
+LIMITE_MEDIA = 20 * 1024 * 1024    # les bots ne peuvent pas récupérer plus de 20 Mo
+
+
+async def recevoir_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Le vendeur envoie une vidéo ou une photo → le bot répond avec le code à mettre dans produits.json."""
+    if update.effective_user.id != ADMIN_ID:
+        return
+    m = update.message
+    if m.video:
+        fid, taille, champ = m.video.file_id, m.video.file_size, "video"
+    elif m.animation:
+        fid, taille, champ = m.animation.file_id, m.animation.file_size, "video"
+    elif m.photo:
+        fid, taille, champ = m.photo[-1].file_id, m.photo[-1].file_size, "image"
+    elif m.document:
+        mime = m.document.mime_type or ""
+        champ = "video" if mime.startswith("video/") else "image"
+        fid, taille = m.document.file_id, m.document.file_size
+    else:
+        return
+    if taille and taille > LIMITE_MEDIA:
+        await m.reply_text(
+            f"⚠️ Fichier trop lourd ({taille // (1024 * 1024)} Mo). Maximum 20 Mo : "
+            "raccourcis la vidéo ou envoie-la en qualité normale (pas en fichier)."
+        )
+        raise ApplicationHandlerStop
+    await m.reply_text(
+        f"✅ {'Vidéo' if champ == 'video' else 'Photo'} enregistrée en privé.\n\n"
+        "Appuie sur la ligne ci-dessous pour la copier, puis colle-la dans le produit "
+        "(Render → Secret Files → produits.json), à la place de l'ancienne ligne :\n\n"
+        f"<code>\"{champ}\": \"tg:{fid}\",</code>",
+        parse_mode="HTML",
+    )
+    raise ApplicationHandlerStop
+
+
 def proteger(app: Application) -> None:
     app.add_handler(TypeHandler(Update, garde), group=-2)
     app.add_handler(CallbackQueryHandler(acces, pattern=r"^acc\|"), group=-1)
     app.add_handler(CommandHandler("clients", cmd_clients), group=-1)
     app.add_handler(CommandHandler(["ajouter", "retirer"], cmd_modifier), group=-1)
+    app.add_handler(MessageHandler(
+        filters.VIDEO | filters.PHOTO | filters.ANIMATION | filters.Document.VIDEO | filters.Document.IMAGE,
+        recevoir_media,
+    ), group=-1)
 
 
 # ---------- Serveur web ----------
@@ -329,7 +374,77 @@ class Catalogue(Base):
             self.set_status(500)
             self.write({"acces": "erreur"})
             return
-        self.write({"acces": "ok", "products": produits})
+        # u / t : laissez-passer pour les vidéos et photos privées (/media/...)
+        self.write({"acces": "ok", "products": produits, "u": str(uid), "t": jeton(uid)})
+
+
+CACHE_MEDIA: "OrderedDict[str, tuple[bytes, str]]" = OrderedDict()
+CACHE_MAX = 150 * 1024 * 1024      # garde en mémoire les médias récents (150 Mo max)
+VERROUS: dict[str, asyncio.Lock] = {}
+
+
+async def media_bytes(bot, fid: str):
+    if fid in CACHE_MEDIA:
+        CACHE_MEDIA.move_to_end(fid)
+        return CACHE_MEDIA[fid]
+    verrou = VERROUS.setdefault(fid, asyncio.Lock())
+    async with verrou:
+        if fid in CACHE_MEDIA:
+            return CACHE_MEDIA[fid]
+        f = await bot.get_file(fid)
+        data = bytes(await f.download_as_bytearray())
+        type_ = mimetypes.guess_type(f.file_path or "")[0] or "application/octet-stream"
+        CACHE_MEDIA[fid] = (data, type_)
+        while sum(len(d) for d, _ in CACHE_MEDIA.values()) > CACHE_MAX and len(CACHE_MEDIA) > 1:
+            CACHE_MEDIA.popitem(last=False)
+        return data, type_
+
+
+class Media(tornado.web.RequestHandler):
+    """Sert une vidéo / photo privée aux seuls clients autorisés (avec lecture par morceaux pour l'iPhone)."""
+
+    def initialize(self, app: Application):
+        self.app = app
+
+    async def get(self, fid: str, entete_seule: bool = False):
+        u, t = self.get_argument("u", ""), self.get_argument("t", "")
+        if not (u.isdigit() and t and hmac.compare_digest(jeton(int(u)), t) and est_autorise(int(u))):
+            self.set_status(403)
+            return
+        try:
+            data, type_ = await media_bytes(self.app.bot, fid)
+        except Exception as e:
+            log.warning("Média introuvable %s : %s", fid[:12], e)
+            self.set_status(404)
+            return
+        total = len(data)
+        self.set_header("Content-Type", type_)
+        self.set_header("Accept-Ranges", "bytes")
+        self.set_header("Cache-Control", "private, max-age=86400")
+        debut, fin = 0, total - 1
+        plage = self.request.headers.get("Range", "")
+        if plage.startswith("bytes="):
+            try:
+                a, _, b = plage[6:].split(",")[0].strip().partition("-")
+                if a == "":
+                    debut, fin = max(0, total - int(b)), total - 1
+                else:
+                    debut, fin = int(a), (int(b) if b else total - 1)
+                fin = min(fin, total - 1)
+            except ValueError:
+                debut, fin = 0, total - 1
+            if debut > fin or debut >= total:
+                self.set_status(416)
+                self.set_header("Content-Range", f"bytes */{total}")
+                return
+            self.set_status(206)
+            self.set_header("Content-Range", f"bytes {debut}-{fin}/{total}")
+        self.set_header("Content-Length", str(fin - debut + 1))
+        if not entete_seule:
+            self.write(data[debut:fin + 1])
+
+    async def head(self, fid: str):
+        await self.get(fid, entete_seule=True)
 
 
 class Ping(tornado.web.RequestHandler):
@@ -376,6 +491,7 @@ async def demarrer(app: Application) -> None:
     web = tornado.web.Application([
         (r"/telegram", Webhook, {"app": app}),
         (r"/api/catalogue", Catalogue),
+        (r"/media/([A-Za-z0-9_\-]+)", Media, {"app": app}),
         (r"/", Ping),
     ])
     web.listen(int(os.environ.get("PORT", "10000")), address="0.0.0.0")
