@@ -182,7 +182,7 @@ function toast(t){ const el=$('toast'); el.textContent=t; el.classList.add('on')
 
 /* ---------- Produits protégés : envoyés par le bot (Render) aux clients autorisés ---------- */
 async function loadProducts(){
-  const api = String(CONFIG.api || '').trim().replace(/\/+$/, '');
+  const api = String(CONFIG.api || 'https://boutique-bot.onrender.com').trim().replace(/\/+$/, '');
   if (!api) throw new Error('Ajoute "api" dans config.json');
   const q = new URLSearchParams(location.search);
   const body = JSON.stringify({ initData: (tg && tg.initData) || '', u: q.get('u') || '', t: q.get('t') || '' });
@@ -198,7 +198,14 @@ async function loadProducts(){
   if (r.status === 401 || r.status === 403) { const e = new Error('acces'); e.locked = true; throw e; }
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const d = await r.json();
+  API_URL = api; MEDIA_PASS = `u=${encodeURIComponent(d.u || '')}&t=${encodeURIComponent(d.t || '')}`;
   return Array.isArray(d.products) ? d.products : [];
+}
+/* Vidéos / photos privées : "tg:..." → servies par le bot aux seuls clients autorisés */
+let API_URL = '', MEDIA_PASS = '';
+function mediaUrl(x){
+  x = String(x || '');
+  return x.startsWith('tg:') ? `${API_URL}/media/${encodeURIComponent(x.slice(3))}?${MEDIA_PASS}` : x;
 }
 function showLocked(){
   document.querySelectorAll('section,nav,.sheet').forEach(el=>el.remove());
@@ -254,8 +261,8 @@ function setFilter(f){ filter = (filter===f ? 'all' : f); if (filter!=='cat') ca
 
 function likesOf(p){ return (p.likes||0) + (favs.has(p.id)?1:0); }
 function imgOf(p, big){
-  if (p.video) return `<video src="${esc(p.video)}" ${p.image?`poster="${esc(p.image)}"`:''} autoplay muted loop playsinline preload="metadata"></video>`;
-  return p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : (p.emoji || '📦');
+  if (p.video) return `<video src="${esc(mediaUrl(p.video))}" ${p.image?`poster="${esc(mediaUrl(p.image))}"`:''} autoplay muted loop playsinline preload="metadata"></video>`;
+  return p.image ? `<img src="${esc(mediaUrl(p.image))}" alt="" loading="lazy">` : (p.emoji || '📦');
 }
 
 /* Options : "50g" (même prix) ou { "label": "50g", "price": 5 } (prix selon le poids) */
