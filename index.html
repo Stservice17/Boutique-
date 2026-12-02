@@ -182,11 +182,10 @@ function toast(t){ const el=$('toast'); el.textContent=t; el.classList.add('on')
 
 /* ---------- Produits protégés : envoyés par le bot (Render) aux clients autorisés ---------- */
 async function loadProducts(){
-  const api = String(CONFIG.api || 'https://boutique-bot.onrender.com').trim().replace(/\/+$/, '');
+  const api = String(CONFIG.api || '').trim().replace(/\/+$/, '');
   if (!api) throw new Error('Ajoute "api" dans config.json');
   const q = new URLSearchParams(location.search);
-  AUTH = { initData: (tg && tg.initData) || '', u: q.get('u') || '', t: q.get('t') || '' };
-  const body = JSON.stringify(AUTH);
+  const body = JSON.stringify({ initData: (tg && tg.initData) || '', u: q.get('u') || '', t: q.get('t') || '' });
   // Le bot gratuit peut mettre quelques secondes à se réveiller
   const slow = setTimeout(()=>{ const t = $('splashTag'); if (t) t.textContent = 'Connexion sécurisée…'; }, 4000);
   let r;
@@ -199,15 +198,7 @@ async function loadProducts(){
   if (r.status === 401 || r.status === 403) { const e = new Error('acces'); e.locked = true; throw e; }
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const d = await r.json();
-  API_URL = api; MEDIA_PASS = `u=${encodeURIComponent(d.u || '')}&t=${encodeURIComponent(d.t || '')}`;
-  REVIEWS = Array.isArray(d.reviews) ? d.reviews : [];
   return Array.isArray(d.products) ? d.products : [];
-}
-/* Vidéos / photos privées : "tg:..." → servies par le bot aux seuls clients autorisés */
-let API_URL = '', MEDIA_PASS = '', AUTH = {}, REVIEWS = [];
-function mediaUrl(x){
-  x = String(x || '');
-  return x.startsWith('tg:') ? `${API_URL}/media/${encodeURIComponent(x.slice(3))}?${MEDIA_PASS}` : x;
 }
 function showLocked(){
   document.querySelectorAll('section,nav,.sheet').forEach(el=>el.remove());
@@ -263,8 +254,8 @@ function setFilter(f){ filter = (filter===f ? 'all' : f); if (filter!=='cat') ca
 
 function likesOf(p){ return (p.likes||0) + (favs.has(p.id)?1:0); }
 function imgOf(p, big){
-  if (p.video) return `<video src="${esc(mediaUrl(p.video))}" ${p.image?`poster="${esc(mediaUrl(p.image))}"`:''} autoplay muted loop playsinline preload="metadata"></video>`;
-  return p.image ? `<img src="${esc(mediaUrl(p.image))}" alt="" loading="lazy">` : (p.emoji || '📦');
+  if (p.video) return `<video src="${esc(p.video)}" ${p.image?`poster="${esc(p.image)}"`:''} autoplay muted loop playsinline preload="metadata"></video>`;
+  return p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : (p.emoji || '📦');
 }
 
 /* Options : "50g" (même prix) ou { "label": "50g", "price": 5 } (prix selon le poids) */
@@ -346,18 +337,9 @@ function changeQty(i,d){ cart[i].qty+=d; if(cart[i].qty<=0) cart.splice(i,1); ha
 function lineUnit(l){ const p = PRODUCTS.find(x=>x.id===l.id); return p ? priceOf(p, l.option) : 0; }
 function subTotal(){ return cart.reduce((s,l)=>s + lineUnit(l)*l.qty, 0); }
 /* Frais de livraison (config.json) : deliveryFee, freeDeliveryFrom, minOrder */
-/* Points de RDV : "Gare" (gratuit) ou { "label": "Gare", "fee": 3 } (frais selon le point) */
-function ptLabel(pt){ return (pt && typeof pt === 'object') ? pt.label : pt; }
-function ptFee(pt){ return (pt && typeof pt === 'object') ? (Number(pt.fee) || 0) : 0; }
-function feeTag(fee){ return fee ? `+${money(fee)}` : 'Gratuit'; }
-/* Frais du choix actuel, avant la livraison offerte */
-function rawFee(){
-  if (!pickup) return 0;
-  return pickup.type === 'address' ? (Number(CONFIG.deliveryFee) || 0) : (Number(pickup.fee) || 0);
-}
 function deliveryFee(){
-  const fee = rawFee();
-  if (!fee) return 0;
+  const fee = Number(CONFIG.deliveryFee) || 0;
+  if (!fee || !pickup || pickup.type !== 'address') return 0;
   const free = Number(CONFIG.freeDeliveryFrom) || 0;
   if (free && subTotal() >= free) return 0;
   return fee;
@@ -432,20 +414,20 @@ function renderCart(){
     <p class="muted" style="font-size:12px;text-align:center;margin-top:8px">Pas de paiement ici : le vendeur te recontacte.</p>`;
 }
 function summaryHtml(){
-  const fee = rawFee(), free = Number(CONFIG.freeDeliveryFrom) || 0, min = Number(CONFIG.minOrder) || 0;
+  const fee = Number(CONFIG.deliveryFee) || 0, free = Number(CONFIG.freeDeliveryFrom) || 0, min = Number(CONFIG.minOrder) || 0;
   const sub = subTotal(), df = deliveryFee();
   let h = `<div class="box">`;
-  const showDetail = fee || promoApplied;
+  const showDetail = (fee && pickup && pickup.type === 'address') || promoApplied;
   if (showDetail) {
     h += `<div class="row"><span class="muted">Sous-total</span><span>${money(round2(sub))}</span></div>
-          ${fee ? `<div class="row" style="margin-top:6px"><span class="muted">🚚 ${pickup.type === 'address' ? 'Livraison' : 'Frais de déplacement'}</span><span>${df ? money(df) : '<b style="color:var(--light)">Offerts</b>'}</span></div>` : ''}
+          ${fee && pickup && pickup.type === 'address' ? `<div class="row" style="margin-top:6px"><span class="muted">🚚 Livraison</span><span>${df ? money(df) : '<b style="color:var(--light)">Offerte</b>'}</span></div>` : ''}
           ${promoHtml()}
           <div style="height:1px;background:var(--line);margin:10px 0"></div>`;
   }
   h += `<div class="row"><b>Total</b><b class="price">${money(round2(cartTotal()))}</b></div>`;
   if (!showDetail) h += promoHtml();
-  if (fee && free && sub < free)
-    h += `<div class="muted" style="font-size:12px;margin-top:6px">🎁 Frais offerts dès ${money(free)} (encore ${money(round2(free - sub))})</div>`;
+  if (fee && free && sub < free && (!pickup || pickup.type === 'address'))
+    h += `<div class="muted" style="font-size:12px;margin-top:6px">🎁 Livraison offerte dès ${money(free)} (encore ${money(round2(free - sub))})</div>`;
   if (min && sub < min)
     h += `<div class="warn">Minimum de commande : ${money(min)} (il manque ${money(round2(min - sub))})</div>`;
   return h + `</div>`;
@@ -457,22 +439,17 @@ function pickupHtml(){
   if (!points.length && !allowAddr) return '';
   const isOn = (t,v) => pickup && pickup.type===t && (t==='address' || pickup.value===v);
   let html = `<div class="box"><b>📍 Récupération</b><div class="pickup">`;
-  const anyFee = points.some(p => ptFee(p) > 0) || (allowAddr && Number(CONFIG.deliveryFee) > 0);
-  const tag = f => anyFee ? `<span class="muted" style="margin-left:auto;font-size:13px;white-space:nowrap">${feeTag(f)}</span>` : '';
   points.forEach((pt,i)=>{
-    html += `<div class="pick ${isOn('point',ptLabel(pt))?'on':''}" onclick="choosePoint(${i})"><span class="dot"></span><span>${esc(ptLabel(pt))}</span>${tag(ptFee(pt))}</div>`;
+    html += `<div class="pick ${isOn('point',pt)?'on':''}" onclick="choosePoint(${i})"><span class="dot"></span><span>${esc(pt)}</span></div>`;
   });
   if (allowAddr) {
-    html += `<div class="pick ${isOn('address')?'on':''}" onclick="chooseAddress()"><span class="dot"></span><span>🏠 À une adresse</span>${tag(Number(CONFIG.deliveryFee) || 0)}</div>`;
+    html += `<div class="pick ${isOn('address')?'on':''}" onclick="chooseAddress()"><span class="dot"></span><span>🏠 À une adresse</span></div>`;
     if (isOn('address')) html += `<textarea id="addr" placeholder="Ton adresse complète (rue, ville, code postal…)" oninput="addressText=this.value;$('pickWarn').textContent=''">${esc(addressText)}</textarea>`;
-    // Message d'information (modifiable dans config.json : "addressNote", ou "" pour l'enlever)
-    const note = CONFIG.addressNote ?? "🚚 Des frais de livraison peuvent s'appliquer selon l'adresse. Le vendeur te les confirmera.";
-    if (isOn('address') && note) html += `<div class="muted" style="font-size:13px;line-height:1.4">${esc(note)}</div>`;
   }
   html += `</div><div class="warn" id="pickWarn"></div></div>`;
   return html;
 }
-function choosePoint(i){ const pt = CONFIG.meetingPoints[i]; pickup = {type:'point', value: ptLabel(pt), fee: ptFee(pt)}; haptic(); renderCart(); }
+function choosePoint(i){ pickup = {type:'point', value: CONFIG.meetingPoints[i]}; haptic(); renderCart(); }
 function chooseAddress(){ pickup = {type:'address'}; haptic(); renderCart(); setTimeout(()=>{ const a=$('addr'); if(a) a.focus(); },50); }
 function pickupLabel(){
   if (!pickup) return '';
@@ -514,63 +491,9 @@ function openContact(text){
 }
 
 /* ---------- Avis / Infos ---------- */
-/* Avis réels : envoyés par les clients, publiés après validation du vendeur dans le bot */
-const starTxt = n => { n = Math.max(0, Math.min(5, Number(n) || 0)); return '★'.repeat(n) + '☆'.repeat(5 - n); };
 function renderReviews(){
-  const r = REVIEWS;
-  let h = '';
-  if (r.length) {
-    const moy = r.reduce((s,x)=>s + (Number(x.stars)||0), 0) / r.length;
-    h += `<div class="box" style="text-align:center"><div style="font-size:30px;font-weight:800">${moy.toFixed(1).replace('.', ',')} / 5</div>
-            <div style="color:var(--light);font-size:20px">${starTxt(Math.round(moy))}</div>
-            <div class="muted" style="font-size:13px;margin-top:4px">${r.length} avis client${r.length > 1 ? 's' : ''}</div></div>`;
-    h += r.map(x=>`<div class="box"><div class="row"><b>${esc(x.name)}</b><span style="color:var(--light)">${starTxt(x.stars)}</span></div>
-            <p style="margin-top:6px;line-height:1.45">${esc(x.text)}</p>${x.date ? `<div class="muted" style="font-size:12px;margin-top:6px">${esc(x.date)}</div>` : ''}</div>`).join('');
-  } else {
-    h += `<div class="empty">Pas encore d'avis.<br>Sois le premier à donner le tien ✨</div>`;
-  }
-  h += `<button class="btn" onclick="openReviewForm()">✍️ Laisser un avis</button>`;
-  $('reviewList').innerHTML = h;
-}
-let reviewStars = 0;
-function openReviewForm(){
-  reviewStars = 0;
-  $('sheetIn').innerHTML = `
-    <div class="body">
-      <h2 style="font-size:22px">✍️ Ton avis</h2>
-      <p class="muted" style="margin:6px 0 14px">Il sera publié après validation.</p>
-      <div id="starPick" style="display:flex;gap:8px;font-size:36px;justify-content:center;margin-bottom:10px">
-        ${[1,2,3,4,5].map(n=>`<span onclick="pickStars(${n})" style="cursor:pointer;color:var(--light)">☆</span>`).join('')}
-      </div>
-      <textarea id="reviewText" maxlength="400" placeholder="Qu'as-tu pensé de tes fondants ? (parfum, tenue, livraison…)"></textarea>
-      <div class="warn" id="reviewWarn"></div>
-      <div style="height:12px"></div>
-      <button class="btn" id="reviewSend" onclick="sendReview()">Envoyer mon avis</button>
-      <div style="height:8px"></div>
-      <button class="btn ghost" onclick="closeSheet()">Annuler</button>
-    </div>`;
-  $('sheet').classList.add('on');
-}
-function pickStars(n){
-  reviewStars = n; haptic();
-  $('starPick').querySelectorAll('span').forEach((s,i)=>{ s.textContent = i < n ? '★' : '☆'; });
-  $('reviewWarn').textContent = '';
-}
-async function sendReview(){
-  const text = ($('reviewText').value || '').trim(), w = $('reviewWarn');
-  if (!reviewStars) { w.textContent = 'Choisis une note de 1 à 5 étoiles.'; return; }
-  if (text.length < 3) { w.textContent = 'Écris quelques mots sur ton expérience.'; return; }
-  const b = $('reviewSend'); b.disabled = true; b.textContent = 'Envoi…';
-  try {
-    const r = await fetch(API_URL + '/api/avis', { method:'POST', headers:{'Content-Type':'text/plain'},
-      body: JSON.stringify(Object.assign({}, AUTH, { stars: reviewStars, text })) });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    try{ tg && tg.HapticFeedback.notificationOccurred('success'); }catch(e){}
-    closeSheet(); toast('Merci ! Ton avis sera publié après validation ✨');
-  } catch(e) {
-    b.disabled = false; b.textContent = 'Envoyer mon avis';
-    w.textContent = "Oups, l'avis n'a pas pu être envoyé. Réessaie dans un instant.";
-  }
+  const r = CONFIG.reviews || [];
+  $('reviewList').innerHTML = r.length ? r.map(x=>`<div class="box"><div class="row"><b>${esc(x.name)}</b><span>${'★'.repeat(x.stars)}${'☆'.repeat(5-x.stars)}</span></div><p class="muted" style="margin-top:6px">${esc(x.text)}</p></div>`).join('') : `<div class="empty">Pas encore d'avis</div>`;
 }
 function renderInfos(){
   $('infoList').innerHTML = (CONFIG.infos||[]).map(t=>`<div class="box">${esc(t)}</div>`).join('');
