@@ -22,7 +22,7 @@
   {
     "id": "p2",
     "name": "Pink Lemonade",
-    "subtitle": "Carré de cire parfumé",
+    "subtitle": "Fresh Frozen",
     "emoji": "🧊",
     "category": "Fresh Frozen",
     "price": 5,
@@ -38,5 +38,47 @@
       { "label": "50g", "price": 320 },
       { "label": "100g", "price": 600 }
     ]
+  },
+  {
+    "id": "p3",
+    "name": "Fruits rouges",
+    "subtitle": "Carré de cire parfumé",
+    "emoji": "🕯️",
+    "category": "Fondants",
+    "price": 5,
+    "image": "",
+    "video": "",
+    "badge": "✨ Nouveau",
+    "likes": 0,
+    "new": true,
+    "description": "Un parfum fruité et gourmand, entre fraise, framboise et mûre.",
+    "options": [
+      { "label": "50g", "price": 5 },
+      { "label": "100g", "price": 9 },
+      { "label": "200g", "price": 16 },
+      { "label": "200g", "price": 16 }
+    ]
+  },
+    {
+    "id": "p4",
+    "name": "Mango Ice",
+    "subtitle": "Bientôt disponible",
+    "emoji": "🥭",
+    "category": "Cali US",
+    "price": 5,
+    "image": "",
+    "video": "mango.mp4",
+    "badge": "⏳ Bientôt",
+    "likes": 0,
+    "new": true,
+    "description": "Aspect: compact/sec",
+    "options": [
+      { "label": "10g", "price": 90 },
+      { "label": "20g", "price": 160 },
+      { "label": "50g", "price": 330 },
+      { "label": "100g", "price": 560e }
+    ]
   }
+
+  
 ]
