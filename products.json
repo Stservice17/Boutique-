@@ -1,15 +1,15 @@
 [
   {
     "id": "p1",
-    "name": "Dos-Si-Dos",
-    "subtitle": "Filtre 120u",
+    "name": "Do-Si-Dos",
+    "subtitle": "Filtre",
     "emoji": "🍫",
     "category": "Hash",
     "price": 5,
     "image": "",
     "video": "Dos-si-dos.mp4",
     "badge": "⭐ Best-seller",
-    "likes": 12,
+    "likes": 1,
     "new": false,
     "description": "No farm / aspect: Huileux.",
     "options": [
@@ -31,20 +31,20 @@
     "badge": "",
     "likes": 4,
     "new": true,
-    "description": "Farm / aspect : sec/petant.",
+    "description": "No Farm / Fresh Frozen🧊.",
     "options": [
-      { "label": "10g", "price": 90 },
+      { "label": "10g", "price": 100 },
       { "label": "20g", "price": 160 },
-      { "label": "50g", "price": 320 },
-      { "label": "100g", "price": 600 }
+      { "label": "50g", "price": 330 },
+      { "label": "100g", "price": 620 }
     ]
   },
   {
     "id": "p3",
-    "name": "Fruits rouges",
-    "subtitle": "Carré de cire parfumé",
-    "emoji": "🕯️",
-    "category": "Fondants",
+    "name": "⛷️",
+    "subtitle": "0.97",
+    "emoji": "⛷️",
+    "category": "Ice",
     "price": 5,
     "image": "",
     "video": "",
@@ -53,32 +53,10 @@
     "new": true,
     "description": "Un parfum fruité et gourmand, entre fraise, framboise et mûre.",
     "options": [
-      { "label": "50g", "price": 5 },
-      { "label": "100g", "price": 9 },
-      { "label": "200g", "price": 16 },
-      { "label": "200g", "price": 16 }
+      { "label": "1g", "price": 60 },
+      { "label": "2g", "price": 110 },
+      { "label": "3g", "price": 150 },
+      { "label": "5g", "price": 200 }
     ]
   },
-    {
-    "id": "p4",
-    "name": "Mango Ice",
-    "subtitle": "Bientôt disponible",
-    "emoji": "🥭",
-    "category": "Cali US",
-    "price": 5,
-    "image": "",
-    "video": "mango.mp4",
-    "badge": "⏳ Bientôt",
-    "likes": 0,
-    "new": true,
-    "description": "Aspect: compact/sec",
-    "options": [
-      { "label": "10g", "price": 90 },
-      { "label": "20g", "price": 160 },
-      { "label": "50g", "price": 330 },
-      { "label": "100g", "price": 560 }
-    ]
-  }
-
-  
 ]
