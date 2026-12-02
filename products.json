@@ -76,7 +76,7 @@
       { "label": "10g", "price": 90 },
       { "label": "20g", "price": 160 },
       { "label": "50g", "price": 330 },
-      { "label": "100g", "price": 560e }
+      { "label": "100g", "price": 560 }
     ]
   }
 
