@@ -13,6 +13,8 @@ Commandes réservées au vendeur :
   /clients          liste des clients autorisés
   /ajouter 123456   autoriser un ID Telegram
   /retirer 123456   retirer l'accès
+  /avis             avis publiés (les nouveaux avis arrivent avec ✅ Publier / ❌ Refuser)
+  /supprimeravis 2  supprimer un avis publié
 
 Vidéos / photos privées : envoie une vidéo ou une photo au bot (toi seul).
 Il répond avec un code  "video": "tg:..."  à mettre dans produits.json.
@@ -20,8 +22,10 @@ Il répond avec un code  "video": "tg:..."  à mettre dans produits.json.
 import asyncio
 import hashlib
 import hmac
+import io
 import json
 import logging
+import secrets
 import mimetypes
 import os
 import re
@@ -32,8 +36,8 @@ from urllib.parse import parse_qsl, urlsplit
 
 import tornado.web
 from telegram import (
-    InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
-    ReplyKeyboardMarkup, Update, WebAppInfo,
+    InlineKeyboardButton, InlineKeyboardMarkup, InputFile, InputMediaDocument,
+    KeyboardButton, ReplyKeyboardMarkup, Update, WebAppInfo,
 )
 from telegram.error import BadRequest
 from telegram.ext import (
@@ -115,7 +119,15 @@ def lire_produits():
     return []
 
 
-# ---------- Sauvegarde : un message épinglé dans ta discussion avec le bot ----------
+# ---------- Sauvegarde : un fichier épinglé dans ta discussion avec le bot ----------
+# Le fichier « donnees-boutique.json » contient les clients autorisés et les avis.
+# (L'ancienne version utilisait un message texte épinglé : il est relu puis remplacé.)
+FICHIER_DONNEES = "donnees-boutique.json"
+AVIS: list[dict] = []              # avis publiés
+ATTENTE: dict[str, dict] = {}      # avis en attente de validation
+VERROU_SAUVE = asyncio.Lock()
+
+
 async def charger(bot) -> None:
     for x in os.environ.get("ALLOWED_IDS", "").replace(" ", "").split(","):
         if x.isdigit():
@@ -125,32 +137,48 @@ async def charger(bot) -> None:
         return
     try:
         pin = (await bot.get_chat(ADMIN_ID)).pinned_message
-        if pin and pin.text and pin.text.startswith(MARQUEUR):
+        if pin and pin.document and pin.document.file_name == FICHIER_DONNEES:
+            f = await bot.get_file(pin.document.file_id)
+            d = json.loads(bytes(await f.download_as_bytearray()).decode("utf-8"))
+            AUTORISES.update({int(k): v for k, v in d.get("clients", {}).items()})
+            AVIS[:] = d.get("avis", [])
+            ATTENTE.update(d.get("attente", {}))
             ETAT["msg_id"] = pin.message_id
+        elif pin and pin.text and pin.text.startswith(MARQUEUR):      # ancienne sauvegarde
             for ligne in pin.text.splitlines()[1:]:
                 m = re.match(r"\s*(\d{4,})\s*·?\s*(.*)$", ligne)
                 if m:
                     AUTORISES[int(m.group(1))] = m.group(2).strip()
-        log.info("%d client(s) autorisé(s) chargé(s)", len(AUTORISES))
+        log.info("%d client(s), %d avis chargé(s)", len(AUTORISES), len(AVIS))
+        if not ETAT["msg_id"] and AUTORISES:
+            await sauver(bot)          # passe de l'ancienne sauvegarde texte au fichier
     except Exception as e:
-        log.warning("Liste des clients illisible : %s", e)
+        log.warning("Sauvegarde illisible : %s", e)
+
+
+def _fichier():
+    data = {"clients": {str(k): v for k, v in AUTORISES.items()}, "avis": AVIS, "attente": ATTENTE}
+    return InputFile(io.BytesIO(json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")), filename=FICHIER_DONNEES)
 
 
 async def sauver(bot) -> None:
-    lignes = [f"{uid} · {nom}"[:60] for uid, nom in AUTORISES.items()]
-    texte = f"{MARQUEUR} (ne pas supprimer ni désépingler)\n" + ("\n".join(lignes) or "(personne pour l'instant)")
-    texte = texte[:4000]
-    if ETAT["msg_id"]:
-        try:
-            await bot.edit_message_text(texte, chat_id=ADMIN_ID, message_id=ETAT["msg_id"])
-            return
-        except BadRequest as e:
-            if "not modified" in str(e).lower():
+    legende = (f"{MARQUEUR} · ⭐ AVIS\n👥 {len(AUTORISES)} client(s) · ⭐ {len(AVIS)} avis publié(s)\n\n"
+               "⚠️ Ne pas supprimer, ne pas désépingler, et ne rien épingler d'autre dans cette discussion.")
+    async with VERROU_SAUVE:
+        if ETAT["msg_id"]:
+            try:
+                await bot.edit_message_media(
+                    media=InputMediaDocument(_fichier(), caption=legende),
+                    chat_id=ADMIN_ID, message_id=ETAT["msg_id"],
+                )
                 return
-            ETAT["msg_id"] = None
-    m = await bot.send_message(ADMIN_ID, texte, disable_notification=True)
-    await bot.pin_chat_message(ADMIN_ID, m.message_id, disable_notification=True)
-    ETAT["msg_id"] = m.message_id
+            except BadRequest as e:
+                if "not modified" in str(e).lower():
+                    return
+                ETAT["msg_id"] = None
+        m = await bot.send_document(ADMIN_ID, document=_fichier(), caption=legende, disable_notification=True)
+        await bot.pin_chat_message(ADMIN_ID, m.message_id, disable_notification=True)
+        ETAT["msg_id"] = m.message_id
 
 
 def nom_de(user) -> str:
@@ -326,11 +354,105 @@ async def recevoir_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     raise ApplicationHandlerStop
 
 
+# ---------- Avis clients ----------
+def etoiles(n: int) -> str:
+    return "★" * n + "☆" * (5 - n)
+
+
+def avis_publics() -> list:
+    """Avis affichés dans la boutique (sans l'ID Telegram du client), du plus récent au plus ancien."""
+    return [{"name": a["name"], "stars": a["stars"], "text": a["text"], "date": a.get("date", "")}
+            for a in reversed(AVIS)]
+
+
+async def nouvel_avis(bot, uid: int, stars: int, texte: str) -> None:
+    try:
+        chat = await bot.get_chat(uid)
+        nom = (chat.first_name or "Client").strip()
+        if chat.last_name:
+            nom += f" {chat.last_name.strip()[:1]}."
+        qui = nom_de(chat)
+    except Exception:
+        nom, qui = "Client", str(uid)
+    for k in [k for k, a in ATTENTE.items() if a["uid"] == uid]:   # un seul avis en attente par client
+        ATTENTE.pop(k)
+    aid = secrets.token_hex(4)
+    ATTENTE[aid] = {"uid": uid, "name": nom, "stars": stars, "text": texte, "date": time.strftime("%d/%m/%Y")}
+    await sauver(bot)
+    await bot.send_message(
+        ADMIN_ID,
+        f"⭐ Nouvel avis à valider\n\nDe : {qui}\nAffiché comme : {nom}\nNote : {etoiles(stars)} ({stars}/5)\n\n« {texte} »",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ Publier", callback_data=f"av|ok|{aid}"),
+            InlineKeyboardButton("❌ Refuser", callback_data=f"av|no|{aid}"),
+        ]]),
+    )
+
+
+async def valider_avis(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("Réservé au vendeur.", show_alert=True)
+        return
+    try:
+        _, action, aid = q.data.split("|")
+    except ValueError:
+        await q.answer("Bouton invalide.")
+        return
+    a = ATTENTE.pop(aid, None)
+    if not a:
+        await q.answer("Cet avis a déjà été traité.", show_alert=True)
+        return
+    if action == "ok":
+        AVIS[:] = [x for x in AVIS if x.get("uid") != a["uid"]]    # un avis par client : le nouveau remplace l'ancien
+        AVIS.append(a)
+        statut = "✅ Avis publié"
+        try:
+            await context.bot.send_message(a["uid"], "Merci pour votre avis ✨ Il est maintenant visible dans la boutique.")
+        except Exception:
+            pass
+    else:
+        statut = "❌ Avis refusé (non publié)"
+    await sauver(context.bot)
+    try:
+        await q.edit_message_text(f"{q.message.text}\n\n{statut}")
+    except BadRequest:
+        pass
+    await q.answer(statut)
+
+
+async def cmd_avis(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_user.id != ADMIN_ID:
+        return
+    if not AVIS:
+        await update.message.reply_text("Aucun avis publié pour l'instant.")
+        return
+    lignes = [f"{i}. {a['name']} {etoiles(a['stars'])}\n« {a['text'][:80]} »" for i, a in enumerate(AVIS, 1)]
+    await update.message.reply_text(
+        f"⭐ {len(AVIS)} avis publié(s)\n\n" + "\n\n".join(lignes)
+        + "\n\nPour en supprimer un : /supprimeravis NUMÉRO (ex. /supprimeravis 2)"
+    )
+
+
+async def cmd_supprimer_avis(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_user.id != ADMIN_ID:
+        return
+    if not context.args or not context.args[0].isdigit() or not 1 <= int(context.args[0]) <= len(AVIS):
+        await update.message.reply_text("Exemple : /supprimeravis 2  (le numéro vient de /avis)")
+        return
+    a = AVIS.pop(int(context.args[0]) - 1)
+    await sauver(context.bot)
+    await update.message.reply_text(f"🗑️ Avis de {a['name']} supprimé.")
+
+
 def proteger(app: Application) -> None:
     app.add_handler(TypeHandler(Update, garde), group=-2)
     app.add_handler(CallbackQueryHandler(acces, pattern=r"^acc\|"), group=-1)
     app.add_handler(CommandHandler("clients", cmd_clients), group=-1)
     app.add_handler(CommandHandler(["ajouter", "retirer"], cmd_modifier), group=-1)
+    app.add_handler(CallbackQueryHandler(valider_avis, pattern=r"^av\|"), group=-1)
+    app.add_handler(CommandHandler("avis", cmd_avis), group=-1)
+    app.add_handler(CommandHandler("supprimeravis", cmd_supprimer_avis), group=-1)
     app.add_handler(MessageHandler(
         filters.VIDEO | filters.PHOTO | filters.ANIMATION | filters.Document.VIDEO | filters.Document.IMAGE,
         recevoir_media,
@@ -375,7 +497,44 @@ class Catalogue(Base):
             self.write({"acces": "erreur"})
             return
         # u / t : laissez-passer pour les vidéos et photos privées (/media/...)
-        self.write({"acces": "ok", "products": produits, "u": str(uid), "t": jeton(uid)})
+        self.write({"acces": "ok", "products": produits, "reviews": avis_publics(), "u": str(uid), "t": jeton(uid)})
+
+
+class DeposerAvis(Base):
+    """Un client autorisé envoie un avis depuis la boutique → le vendeur le valide dans le bot."""
+
+    def initialize(self, app: Application):
+        self.app = app
+
+    async def post(self):
+        try:
+            corps = json.loads(self.request.body or b"{}")
+            if not isinstance(corps, dict):
+                corps = {}
+        except ValueError:
+            corps = {}
+        uid = identifier(corps)
+        if uid is None or not est_autorise(uid):
+            self.set_status(403)
+            self.write({"ok": False})
+            return
+        try:
+            stars = int(corps.get("stars"))
+        except (TypeError, ValueError):
+            stars = 0
+        texte = " ".join(str(corps.get("text") or "").split())[:400]
+        if not 1 <= stars <= 5 or len(texte) < 3:
+            self.set_status(400)
+            self.write({"ok": False})
+            return
+        try:
+            await nouvel_avis(self.app.bot, uid, stars, texte)
+        except Exception as e:
+            log.error("Avis non envoyé : %s", e)
+            self.set_status(500)
+            self.write({"ok": False})
+            return
+        self.write({"ok": True})
 
 
 CACHE_MEDIA: "OrderedDict[str, tuple[bytes, str]]" = OrderedDict()
@@ -491,6 +650,7 @@ async def demarrer(app: Application) -> None:
     web = tornado.web.Application([
         (r"/telegram", Webhook, {"app": app}),
         (r"/api/catalogue", Catalogue),
+        (r"/api/avis", DeposerAvis, {"app": app}),
         (r"/media/([A-Za-z0-9_\-]+)", Media, {"app": app}),
         (r"/", Ping),
     ])
