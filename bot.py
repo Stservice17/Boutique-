@@ -38,7 +38,7 @@ def boutons_suivi(client_id: int, num: str) -> InlineKeyboardMarkup:
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     inline = InlineKeyboardMarkup([[
-        InlineKeyboardButton("🛍️ Voir le catalogue", web_app=WebAppInfo(url=WEBAPP_URL))
+        InlineKeyboardButton("Découvre le menu 📝", web_app=WebAppInfo(url=WEBAPP_URL))
     ]])
     await update.message.reply_text(
         f"Salut {update.effective_user.first_name} 👋\n\n"
@@ -46,7 +46,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         reply_markup=inline,
     )
     keyboard = ReplyKeyboardMarkup(
-        [[KeyboardButton("🛍️ Boutique", web_app=WebAppInfo(url=WEBAPP_URL))]],
+        [[KeyboardButton("🛒 Shop", web_app=WebAppInfo(url=WEBAPP_URL))]],
         resize_keyboard=True,
     )
     await update.message.reply_text("Tu peux aussi l'ouvrir avec le bouton en bas 👇", reply_markup=keyboard)
