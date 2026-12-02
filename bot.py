@@ -25,7 +25,7 @@ PROMO_DEJA_VUS = set()
 STATUTS = {
     "ok": ("✅ Prête", "✅ Bonne nouvelle ! Ta commande {num} est prête."),
     "go": ("🚚 En route", "🚚 Ta commande {num} est en route !"),
-    "fin": ("📦 Livrée", "📦 Ta commande {num} a été livrée. Merci pour ta confiance 🕯️"),
+    "fin": ("📦 Livrée", "📦 Ta commande {num} a été livrée. Merci pour ta confiance ✅ "),
     "non": ("❌ Annulée", "❌ Ta commande {num} a été annulée. Écris-nous si tu as une question."),
 }
 
@@ -42,7 +42,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     ]])
     await update.message.reply_text(
         f"Salut {update.effective_user.first_name} 👋\n\n"
-        "Bienvenue sur la boutique ! Clique sur le bouton pour voir le catalogue.",
+        "Bienvenue sur la boutique ! Clique sur le bouton pour voir le shop.",
         reply_markup=inline,
     )
     keyboard = ReplyKeyboardMarkup(
