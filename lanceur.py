@@ -1,0 +1,409 @@
+"""
+lanceur.py : démarre le bot en mode « boutique privée ».
+
+Sur Render → Settings → Start Command :  python lanceur.py
+Ce fichier ne modifie pas bot.py : il le charge, puis ajoute
+  - la liste des clients autorisés (demande d'accès → Accepter / Refuser),
+  - un serveur qui n'envoie les produits qu'aux clients autorisés.
+
+Les produits sont dans un Secret File Render nommé  produits.json
+(Render → Environment → Secret Files). Ils ne sont plus sur GitHub.
+
+Commandes réservées au vendeur :
+  /clients          liste des clients autorisés
+  /ajouter 123456   autoriser un ID Telegram
+  /retirer 123456   retirer l'accès
+"""
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import shutil
+import time
+from urllib.parse import parse_qsl, urlsplit
+
+import tornado.web
+from telegram import (
+    InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
+    ReplyKeyboardMarkup, Update, WebAppInfo,
+)
+from telegram.error import BadRequest
+from telegram.ext import (
+    Application, ApplicationHandlerStop, CallbackQueryHandler,
+    CommandHandler, ContextTypes, TypeHandler,
+)
+
+import bot as boutique
+
+log = logging.getLogger("acces")
+
+BOT_TOKEN = boutique.BOT_TOKEN
+ADMIN_ID = boutique.ADMIN_ID
+BASE_URL = boutique.WEBAPP_URL                     # adresse GitHub Pages d'origine
+ICI = os.path.dirname(os.path.abspath(__file__))
+FICHIERS_PRODUITS = ["/etc/secrets/produits.json", os.path.join(ICI, "produits.json"),
+                     os.path.join(ICI, "products.json")]
+_u = urlsplit(BASE_URL)
+ORIGINE = os.environ.get("WEBAPP_ORIGIN") or f"{_u.scheme}://{_u.netloc}".lower()
+WEBHOOK_SECRET = hmac.new(BOT_TOKEN.encode(), b"webhook", hashlib.sha256).hexdigest()[:40]
+MARQUEUR = "🔐 CLIENTS AUTORISÉS"
+
+AUTORISES: dict[int, str] = {}     # id Telegram -> nom
+DEMANDES: set[int] = set()         # demandes déjà envoyées (anti-spam)
+ETAT = {"msg_id": None}            # message épinglé qui sert de sauvegarde
+
+
+# ---------- Sécurité ----------
+def jeton(uid: int) -> str:
+    return hmac.new(BOT_TOKEN.encode(), f"acces:{uid}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def lien(uid: int) -> str:
+    sep = "&" if "?" in BASE_URL else "?"
+    return f"{BASE_URL}{sep}u={uid}&t={jeton(uid)}"
+
+
+def verifier_initdata(init_data: str, max_age: int = 86400):
+    """Vérifie la signature Telegram de la Mini App. Renvoie l'ID du client ou None."""
+    try:
+        champs = dict(parse_qsl(init_data, keep_blank_values=True, strict_parsing=True))
+    except ValueError:
+        return None
+    recu = champs.pop("hash", None)
+    if not recu:
+        return None
+    texte = "\n".join(f"{k}={v}" for k, v in sorted(champs.items()))
+    cle = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+    calcule = hmac.new(cle, texte.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(calcule, recu):
+        return None
+    try:
+        if time.time() - int(champs.get("auth_date", "0")) > max_age:
+            return None
+        return int(json.loads(champs.get("user", "{}"))["id"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def identifier(corps: dict):
+    uid = verifier_initdata(str(corps.get("initData") or ""))
+    if uid:
+        return uid
+    u, t = str(corps.get("u") or ""), str(corps.get("t") or "")
+    if u.isdigit() and t and hmac.compare_digest(jeton(int(u)), t):
+        return int(u)
+    return None
+
+
+def est_autorise(uid: int) -> bool:
+    return uid == ADMIN_ID or uid in AUTORISES
+
+
+def lire_produits():
+    for chemin in FICHIERS_PRODUITS:
+        if os.path.exists(chemin):
+            with open(chemin, encoding="utf-8") as f:
+                return json.load(f)
+    return []
+
+
+# ---------- Sauvegarde : un message épinglé dans ta discussion avec le bot ----------
+async def charger(bot) -> None:
+    for x in os.environ.get("ALLOWED_IDS", "").replace(" ", "").split(","):
+        if x.isdigit():
+            AUTORISES.setdefault(int(x), "")
+    if not ADMIN_ID:
+        log.warning("ADMIN_ID manquant : personne ne peut valider les demandes")
+        return
+    try:
+        pin = (await bot.get_chat(ADMIN_ID)).pinned_message
+        if pin and pin.text and pin.text.startswith(MARQUEUR):
+            ETAT["msg_id"] = pin.message_id
+            for ligne in pin.text.splitlines()[1:]:
+                m = re.match(r"\s*(\d{4,})\s*·?\s*(.*)$", ligne)
+                if m:
+                    AUTORISES[int(m.group(1))] = m.group(2).strip()
+        log.info("%d client(s) autorisé(s) chargé(s)", len(AUTORISES))
+    except Exception as e:
+        log.warning("Liste des clients illisible : %s", e)
+
+
+async def sauver(bot) -> None:
+    lignes = [f"{uid} · {nom}"[:60] for uid, nom in AUTORISES.items()]
+    texte = f"{MARQUEUR} (ne pas supprimer ni désépingler)\n" + ("\n".join(lignes) or "(personne pour l'instant)")
+    texte = texte[:4000]
+    if ETAT["msg_id"]:
+        try:
+            await bot.edit_message_text(texte, chat_id=ADMIN_ID, message_id=ETAT["msg_id"])
+            return
+        except BadRequest as e:
+            if "not modified" in str(e).lower():
+                return
+            ETAT["msg_id"] = None
+    m = await bot.send_message(ADMIN_ID, texte, disable_notification=True)
+    await bot.pin_chat_message(ADMIN_ID, m.message_id, disable_notification=True)
+    ETAT["msg_id"] = m.message_id
+
+
+def nom_de(user) -> str:
+    nom = (user.full_name or "").replace("\n", " ").strip()
+    return f"{nom} (@{user.username})" if user.username else nom
+
+
+# ---------- Contrôle d'accès dans le bot ----------
+async def garde(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not user:
+        return
+    if est_autorise(user.id):
+        boutique.WEBAPP_URL = lien(user.id)        # boutons de bot.py personnalisés pour ce client
+        return
+    q = update.callback_query
+    if q and (q.data or "").startswith("acc|"):
+        return                                     # demande d'accès : on laisse passer
+    if q:
+        await q.answer("Accès réservé aux clients validés.", show_alert=True)
+    elif update.effective_message:
+        await update.effective_message.reply_text(
+            "🔒 Boutique privée\n\n"
+            "L'accès est réservé aux clients validés. "
+            "Appuyez sur le bouton pour faire votre demande.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔑 Demander l'accès", callback_data="acc|ask")]]),
+        )
+    raise ApplicationHandlerStop
+
+
+def boutons_client(uid: int):
+    inline = InlineKeyboardMarkup([[InlineKeyboardButton("🕯️ Entrer dans la boutique", web_app=WebAppInfo(url=lien(uid)))]])
+    clavier = ReplyKeyboardMarkup([[KeyboardButton("✨ Collection", web_app=WebAppInfo(url=lien(uid)))]], resize_keyboard=True)
+    return inline, clavier
+
+
+async def acces(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    parts = (q.data or "").split("|")
+    action = parts[1] if len(parts) > 1 else ""
+
+    if action == "ask":
+        u = q.from_user
+        if est_autorise(u.id):
+            await q.answer("Vous avez déjà accès ✨")
+            return
+        if u.id in DEMANDES:
+            await q.answer("Demande déjà envoyée ⏳", show_alert=True)
+            return
+        DEMANDES.add(u.id)
+        if ADMIN_ID:
+            await context.bot.send_message(
+                ADMIN_ID,
+                f"🔑 Demande d'accès\n\n{nom_de(u)}\nID : {u.id}",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("✅ Accepter", callback_data=f"acc|ok|{u.id}"),
+                    InlineKeyboardButton("❌ Refuser", callback_data=f"acc|no|{u.id}"),
+                ]]),
+            )
+        await q.answer()
+        try:
+            await q.edit_message_text("⏳ Demande envoyée ! Vous recevrez un message dès que votre accès sera validé.")
+        except BadRequest:
+            pass
+        return
+
+    # Accepter / Refuser : réservé au vendeur
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("Réservé au vendeur.", show_alert=True)
+        return
+    try:
+        uid = int(parts[2])
+    except (IndexError, ValueError):
+        await q.answer("Bouton invalide.")
+        return
+
+    if action == "ok":
+        try:
+            nom = nom_de(await context.bot.get_chat(uid))
+        except Exception:
+            nom = ""
+        AUTORISES[uid] = nom
+        DEMANDES.discard(uid)
+        await sauver(context.bot)
+        inline, clavier = boutons_client(uid)
+        try:
+            await context.bot.send_message(uid, "✅ Votre accès est validé. Bienvenue dans la maison 🕯️", reply_markup=inline)
+            await context.bot.send_message(uid, "La boutique est aussi accessible avec le bouton en bas 👇", reply_markup=clavier)
+        except Exception:
+            pass
+        statut = "✅ Accès accepté"
+    elif action == "no":
+        try:
+            await context.bot.send_message(uid, "Votre demande d'accès n'a pas été acceptée pour le moment.")
+        except Exception:
+            pass
+        statut = "❌ Demande refusée"
+    else:
+        await q.answer()
+        return
+    try:
+        await q.edit_message_text(f"{q.message.text}\n\n{statut}")
+    except BadRequest:
+        pass
+    await q.answer(statut)
+
+
+async def cmd_clients(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_user.id != ADMIN_ID:
+        return
+    lignes = [f"• {uid} · {nom}" for uid, nom in AUTORISES.items()]
+    await update.message.reply_text(
+        f"👥 {len(lignes)} client(s) autorisé(s)\n\n" + ("\n".join(lignes) or "Personne pour l'instant.")
+        + "\n\nRetirer : /retirer ID\nAjouter : /ajouter ID"
+    )
+
+
+async def cmd_modifier(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_user.id != ADMIN_ID:
+        return
+    cmd = update.message.text.split()[0].lstrip("/").split("@")[0]
+    if not context.args or not context.args[0].isdigit():
+        await update.message.reply_text(f"Exemple : /{cmd} 123456789")
+        return
+    uid = int(context.args[0])
+    if cmd == "retirer":
+        AUTORISES.pop(uid, None)
+        await sauver(context.bot)
+        await update.message.reply_text(f"🚫 Accès retiré pour {uid}.")
+    else:
+        try:
+            nom = nom_de(await context.bot.get_chat(uid))
+        except Exception:
+            nom = ""
+        AUTORISES[uid] = nom
+        await sauver(context.bot)
+        await update.message.reply_text(f"✅ {uid} {nom} est autorisé. Il doit faire /start dans le bot.")
+
+
+def proteger(app: Application) -> None:
+    app.add_handler(TypeHandler(Update, garde), group=-2)
+    app.add_handler(CallbackQueryHandler(acces, pattern=r"^acc\|"), group=-1)
+    app.add_handler(CommandHandler("clients", cmd_clients), group=-1)
+    app.add_handler(CommandHandler(["ajouter", "retirer"], cmd_modifier), group=-1)
+
+
+# ---------- Serveur web ----------
+class Base(tornado.web.RequestHandler):
+    def set_default_headers(self):
+        self.set_header("Access-Control-Allow-Origin", ORIGINE)
+        self.set_header("Access-Control-Allow-Headers", "Content-Type")
+        self.set_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        self.set_header("Cache-Control", "no-store")
+
+    def options(self):
+        self.set_status(204)
+        self.finish()
+
+
+class Catalogue(Base):
+    def post(self):
+        try:
+            corps = json.loads(self.request.body or b"{}")
+            if not isinstance(corps, dict):
+                corps = {}
+        except ValueError:
+            corps = {}
+        uid = identifier(corps)
+        if uid is None:
+            self.set_status(401)
+            self.write({"acces": "inconnu"})
+            return
+        if not est_autorise(uid):
+            self.set_status(403)
+            self.write({"acces": "refuse"})
+            return
+        try:
+            produits = lire_produits()
+        except (OSError, ValueError) as e:
+            log.error("produits.json illisible : %s", e)
+            self.set_status(500)
+            self.write({"acces": "erreur"})
+            return
+        self.write({"acces": "ok", "products": produits})
+
+
+class Ping(tornado.web.RequestHandler):
+    def get(self):
+        self.write("ok")
+
+    def head(self):
+        self.set_status(200)
+
+
+class Webhook(tornado.web.RequestHandler):
+    def initialize(self, app: Application):
+        self.app = app
+
+    async def post(self):
+        if self.request.headers.get("X-Telegram-Bot-Api-Secret-Token") != WEBHOOK_SECRET:
+            self.set_status(403)
+            return
+        try:
+            update = Update.de_json(json.loads(self.request.body), self.app.bot)
+        except ValueError:
+            self.set_status(400)
+            return
+        await self.app.update_queue.put(update)
+
+
+def copier_produits() -> None:
+    """bot.py lit products.json pour le récap des commandes : on y copie le fichier secret."""
+    if os.path.exists(FICHIERS_PRODUITS[0]):
+        try:
+            shutil.copyfile(FICHIERS_PRODUITS[0], os.path.join(os.path.dirname(os.path.abspath(boutique.__file__)), "products.json"))
+        except OSError as e:
+            log.warning("Copie de produits.json impossible : %s", e)
+
+
+async def demarrer(app: Application) -> None:
+    proteger(app)
+    await app.initialize()
+    if app.post_init:
+        await app.post_init(app)
+    await charger(app.bot)
+    copier_produits()
+
+    web = tornado.web.Application([
+        (r"/telegram", Webhook, {"app": app}),
+        (r"/api/catalogue", Catalogue),
+        (r"/", Ping),
+    ])
+    web.listen(int(os.environ.get("PORT", "10000")), address="0.0.0.0")
+    await app.start()
+
+    url = os.environ.get("RENDER_EXTERNAL_URL")
+    if url:
+        await app.bot.set_webhook(f"{url}/telegram", secret_token=WEBHOOK_SECRET, allowed_updates=Update.ALL_TYPES)
+        log.info("Boutique privée en ligne : %s", url)
+    else:
+        await app.bot.delete_webhook()
+        await app.updater.start_polling(allowed_updates=Update.ALL_TYPES)
+        log.info("Mode local (polling)")
+    try:
+        await asyncio.Event().wait()
+    finally:
+        if app.updater.running:
+            await app.updater.stop()
+        await app.stop()
+        await app.shutdown()
+
+
+def _lancer(self, *args, **kwargs):
+    asyncio.run(demarrer(self))
+
+
+Application.run_webhook = _lancer
+Application.run_polling = _lancer
+
+if __name__ == "__main__":
+    boutique.main()
