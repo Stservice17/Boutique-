@@ -21,6 +21,9 @@ ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
 # Clients ayant déjà utilisé un code promo (mémoire vidée quand le bot redémarre)
 PROMO_DEJA_VUS = set()
 
+# Messages liés aux commandes : [chat_id, message_id, "admin" | "client"] (pour /supprimercommandes)
+MESSAGES_COMMANDES = []
+
 # Statuts de suivi : code -> (texte du bouton, message envoyé au client)
 STATUTS = {
     "ok": ("✅ Prête", "✅ Bonne nouvelle ! Ta commande {num} est prête."),
@@ -95,19 +98,23 @@ async def order_received(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # Numéro de commande court, ex. #K7Q2M
     num = "#" + "".join(random.choices(string.ascii_uppercase + string.digits, k=5))
 
-    await update.effective_message.reply_text(
+    MESSAGES_COMMANDES.append([update.effective_chat.id, update.effective_message.message_id, "client"])
+    conf = await update.effective_message.reply_text(
         f"✅ Demande {num} bien reçue !\n\n{recap}\nTotal : {total} €\n\n"
         "On te recontacte très vite. Tu recevras ici le suivi de ta commande."
     )
 
+    MESSAGES_COMMANDES.append([conf.chat_id, conf.message_id, "client"])
+
     if ADMIN_ID:
         who = f"@{user.username}" if user.username else user.full_name
-        await context.bot.send_message(
+        notif = await context.bot.send_message(
             ADMIN_ID,
             f"🆕 Commande {num} de {who}\n\n{recap}\nTotal : {total} €{promo_alerte}\n\n"
             "👇 Appuie sur un bouton pour prévenir le client",
             reply_markup=boutons_suivi(user.id, num),
         )
+        MESSAGES_COMMANDES.append([notif.chat_id, notif.message_id, "admin"])
 
 
 async def suivi(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -124,7 +131,8 @@ async def suivi(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     try:
-        await context.bot.send_message(int(client_id), message.format(num=num))
+        m = await context.bot.send_message(int(client_id), message.format(num=num))
+        MESSAGES_COMMANDES.append([m.chat_id, m.message_id, "client"])
     except Exception:
         await q.answer("Impossible de prévenir le client (il a peut-être bloqué le bot).", show_alert=True)
         return
